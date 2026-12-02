@@ -1,25 +1,247 @@
 'use strict';
-// 筛选条件写入 URL，刷新或分享项目集链接时保留当前选择。
-const filterButtons=[...document.querySelectorAll('[data-filter]')];
-const search=document.querySelector('.search input');
-let category=new URLSearchParams(location.search).get('category')||'全部';
-if(!filterButtons.some(b=>b.dataset.filter===category))category='全部';
-function filterProjects(updateUrl=true){const q=(search?.value||'').trim().toLocaleLowerCase();let count=0;document.querySelectorAll('.project-card').forEach(card=>{const show=(category==='全部'||card.dataset.category===category)&&card.dataset.title.toLocaleLowerCase().includes(q);card.hidden=!show;if(show)count++});filterButtons.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.filter===category)));const countLabel=document.querySelector('.result-count');if(countLabel)countLabel.textContent=`显示 ${count} 个项目`;const empty=document.querySelector('.empty');if(empty)empty.hidden=count!==0;if(updateUrl&&location.protocol!=='file:'){const params=new URLSearchParams();if(category!=='全部')params.set('category',category);if(q)params.set('q',search.value);history.replaceState(null,'',location.pathname+(params.size?'?'+params.toString():''))}}
-if(search){search.value=new URLSearchParams(location.search).get('q')||'';filterProjects(false);search.addEventListener('input',()=>filterProjects())}filterButtons.forEach(b=>b.addEventListener('click',()=>{category=b.dataset.filter;filterProjects()}));document.querySelector('[data-reset]')?.addEventListener('click',()=>{category='全部';search.value='';filterProjects();search.focus()});
-// 案例页的原稿对照支持键盘左右切换。
-document.querySelectorAll('.tab-list').forEach(list=>{const tabs=[...list.querySelectorAll('[role=tab]')];function activate(tab,focus=false){tabs.forEach(t=>{const active=t===tab;t.setAttribute('aria-selected',String(active));t.tabIndex=active?0:-1;document.getElementById(t.dataset.tab).hidden=!active});if(focus)tab.focus()}tabs.forEach((tab,i)=>{tab.addEventListener('click',()=>activate(tab));tab.addEventListener('keydown',e=>{let next;if(e.key==='ArrowRight')next=(i+1)%tabs.length;if(e.key==='ArrowLeft')next=(i-1+tabs.length)%tabs.length;if(e.key==='Home')next=0;if(e.key==='End')next=tabs.length-1;if(next!==undefined){e.preventDefault();activate(tabs[next],true)}})})});
-const dialog=document.querySelector('.lightbox'),fullImage=document.getElementById('full-image'),stage=document.querySelector('.lightbox-stage'),caption=document.getElementById('image-caption'),counter=document.getElementById('image-counter'),zoom=document.querySelector('[data-lb=zoom]');
-const imageButtons=[...document.querySelectorAll('[data-image]')];let current=0,lastTrigger;
-function visibleImages(){return imageButtons.filter(b=>b.closest('figure'))}
-function renderImage(){let imgs=visibleImages(),b=imgs[current];if(!b)return;fullImage.src=b.dataset.image;fullImage.alt=b.dataset.caption;caption.textContent=b.dataset.caption;counter.textContent=`${current+1} / ${imgs.length}`;document.getElementById('original-link').href=b.dataset.image;stage.classList.remove('zoomed');zoom.setAttribute('aria-pressed','false');zoom.textContent='原始尺寸';document.querySelector('[data-lb=prev]').disabled=current===0;document.querySelector('[data-lb=next]').disabled=current===imgs.length-1;stage.scrollTo(0,0)}
-imageButtons.forEach(b=>b.addEventListener('click',()=>{lastTrigger=b;const imgs=visibleImages();current=Math.max(0,imgs.findIndex(x=>x.dataset.image===b.dataset.image));renderImage();dialog.showModal()}));
-function closeImage(){dialog.close();lastTrigger?.focus()}
-document.querySelector('[data-lb=close]').addEventListener('click',closeImage);
-document.querySelector('[data-lb=prev]').addEventListener('click',()=>{if(current>0){current--;renderImage()}});
-document.querySelector('[data-lb=next]').addEventListener('click',()=>{if(current<visibleImages().length-1){current++;renderImage()}});
-zoom.addEventListener('click',()=>{const z=stage.classList.toggle('zoomed');zoom.setAttribute('aria-pressed',String(z));zoom.textContent=z?'适合窗口':'原始尺寸'});
-dialog.addEventListener('keydown',e=>{if(e.key==='ArrowLeft'&&current>0){e.preventDefault();current--;renderImage()}if(e.key==='ArrowRight'&&current<visibleImages().length-1){e.preventDefault();current++;renderImage()}});dialog.addEventListener('click',e=>{if(e.target===dialog)closeImage()});
-let toastTimer;function toast(message){const el=document.getElementById('toast');el.textContent=message;el.classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('visible'),2500)}
-document.querySelectorAll('.copy').forEach(b=>b.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(b.dataset.copy);toast('微信号已复制')}catch{toast('微信号：'+b.dataset.copy)}}));
-const progress=document.querySelector('.reading-progress');let ticking=false;function updateProgress(){const range=document.documentElement.scrollHeight-innerHeight;progress.style.width=(range>0?scrollY/range*100:0)+'%';ticking=false}addEventListener('scroll',()=>{if(!ticking){ticking=true;requestAnimationFrame(updateProgress)}},{passive:true});addEventListener('resize',updateProgress);updateProgress();
-const sections=[...document.querySelectorAll('.case-content>section')];if(sections.length){const observer=new IntersectionObserver(entries=>{for(const entry of entries)if(entry.isIntersecting)document.querySelectorAll('.case-toc a').forEach(a=>{const active=a.hash==='#'+entry.target.id;a.classList.toggle('active',active);if(active)a.setAttribute('aria-current','location');else a.removeAttribute('aria-current')})},{rootMargin:'-10% 0px -60% 0px'});sections.forEach(s=>observer.observe(s))}
+
+const motion = matchMedia('(prefers-reduced-motion: reduce)');
+const filterButtons = [...document.querySelectorAll('[data-filter]')];
+const search = document.querySelector('.search input');
+
+if (search) {
+  const filters = new URLSearchParams(location.search);
+  const aliases = new Map([['Web 平台', 'Web 工作台'], ['AI 产品', '智能工具']]);
+  const requested = filters.get('category');
+  const initial = aliases.get(requested) ?? requested;
+  let category = filterButtons.some(button => button.dataset.filter === initial) ? initial : '全部';
+  const grid = document.querySelector('.gallery .project-grid');
+  const cards = [...grid.querySelectorAll('.project-card')];
+  const countLabel = document.querySelector('.result-count');
+  const empty = document.querySelector('.empty');
+
+  function filterProjects(updateUrl = true) {
+    const keyword = search.value.trim();
+    const query = keyword.toLocaleLowerCase();
+    let count = 0;
+    for (const card of cards) {
+      const matchesCategory = category === '全部' || card.dataset.category === category;
+      const matchesKeyword = (card.dataset.title + ' ' + card.dataset.category).toLocaleLowerCase().includes(query);
+      card.hidden = !(matchesCategory && matchesKeyword);
+      if (!card.hidden) {
+        card.classList.remove('reveal-pending');
+        count++;
+      }
+    }
+    for (const button of filterButtons) {
+      button.setAttribute('aria-pressed', String(button.dataset.filter === category));
+    }
+    grid.classList.toggle('is-filtered', Boolean(query || category !== '全部'));
+    countLabel.textContent = `显示 ${count} 个项目`;
+    empty.hidden = count !== 0;
+    if (updateUrl && location.protocol !== 'file:') {
+      const params = new URLSearchParams();
+      if (category !== '全部') params.set('category', category);
+      if (keyword) params.set('q', keyword);
+      history.replaceState(null, '', location.pathname + (params.size ? '?' + params : '') + location.hash);
+    }
+  }
+
+  search.value = filters.get('q') || '';
+  filterProjects(Boolean(requested && aliases.has(requested)));
+  search.addEventListener('input', () => filterProjects());
+  for (const button of filterButtons) {
+    button.addEventListener('click', () => {
+      category = button.dataset.filter;
+      filterProjects();
+    });
+  }
+  document.querySelector('[data-reset]').addEventListener('click', () => {
+    category = '全部';
+    search.value = '';
+    filterProjects();
+    search.focus();
+  });
+}
+
+for (const list of document.querySelectorAll('.tab-list')) {
+  const tabs = [...list.querySelectorAll('[role=tab]')];
+  function activate(tab) {
+    for (const candidate of tabs) {
+      const active = candidate === tab;
+      candidate.setAttribute('aria-selected', String(active));
+      candidate.tabIndex = active ? 0 : -1;
+      document.getElementById(candidate.dataset.tab).hidden = !active;
+    }
+  }
+  tabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => activate(tab));
+    tab.addEventListener('keydown', event => {
+      const targets = {
+        ArrowRight: (index + 1) % tabs.length,
+        ArrowLeft: (index - 1 + tabs.length) % tabs.length,
+        Home: 0,
+        End: tabs.length - 1
+      };
+      if (!Object.hasOwn(targets, event.key)) return;
+      event.preventDefault();
+      const target = tabs[targets[event.key]];
+      activate(target);
+      target.focus();
+    });
+  });
+}
+
+const dialog = document.querySelector('.lightbox');
+const fullImage = document.getElementById('full-image');
+const stage = dialog.querySelector('.lightbox-stage');
+const caption = document.getElementById('image-caption');
+const counter = document.getElementById('image-counter');
+const original = document.getElementById('original-link');
+const zoom = dialog.querySelector('[data-lb=zoom]');
+const previous = dialog.querySelector('[data-lb=prev]');
+const next = dialog.querySelector('[data-lb=next]');
+const imageButtons = [...document.querySelectorAll('[data-image]')];
+const images = imageButtons.filter(button => button.closest('figure'));
+let current = 0;
+let opener;
+let closing = false;
+
+function renderImage() {
+  const image = images[current];
+  if (!image) return;
+  fullImage.src = image.dataset.image;
+  fullImage.alt = caption.textContent = image.dataset.caption;
+  counter.textContent = `${current + 1} / ${images.length}`;
+  original.href = image.dataset.image;
+  stage.classList.remove('zoomed');
+  zoom.setAttribute('aria-pressed', 'false');
+  zoom.textContent = '原始尺寸';
+  previous.disabled = current === 0;
+  next.disabled = current === images.length - 1;
+  stage.scrollTo(0, 0);
+}
+
+for (const button of imageButtons) {
+  button.addEventListener('click', () => {
+    if (dialog.open) return;
+    opener = button;
+    current = Math.max(0, images.findIndex(image => image.dataset.image === button.dataset.image));
+    renderImage();
+    dialog.showModal();
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (dialog.open && !closing) dialog.classList.add('is-open');
+    }));
+  });
+}
+
+function closeImage() {
+  if (!dialog.open || closing) return;
+  closing = true;
+  dialog.classList.remove('is-open');
+  setTimeout(() => {
+    dialog.close();
+    closing = false;
+    opener?.focus({ preventScroll: true });
+  }, motion.matches ? 0 : 240);
+}
+function moveImage(offset) {
+  const index = current + offset;
+  if (closing || index < 0 || index >= images.length) return;
+  current = index;
+  renderImage();
+}
+dialog.querySelector('[data-lb=close]').addEventListener('click', closeImage);
+previous.addEventListener('click', () => moveImage(-1));
+next.addEventListener('click', () => moveImage(1));
+dialog.addEventListener('cancel', event => {
+  event.preventDefault();
+  closeImage();
+});
+dialog.addEventListener('keydown', event => {
+  if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+  event.preventDefault();
+  moveImage(event.key === 'ArrowLeft' ? -1 : 1);
+});
+dialog.addEventListener('click', event => {
+  if (event.target === dialog || event.target === stage) closeImage();
+});
+zoom.addEventListener('click', () => {
+  const zoomed = stage.classList.toggle('zoomed');
+  zoom.setAttribute('aria-pressed', String(zoomed));
+  zoom.textContent = zoomed ? '适合窗口' : '原始尺寸';
+  stage.scrollTo(0, 0);
+});
+
+for (const button of document.querySelectorAll('.copy')) {
+  const label = button.querySelector('.copy-label');
+  let restoreTimer;
+  let transitionTimer;
+  function setLabel(value) {
+    clearTimeout(transitionTimer);
+    button.classList.add('is-changing');
+    transitionTimer = setTimeout(() => {
+      label.textContent = value;
+      button.classList.remove('is-changing');
+    }, motion.matches ? 0 : 150);
+  }
+  button.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(button.dataset.copy);
+      setLabel('已复制 ✓');
+    } catch {
+      setLabel('请手动复制');
+    }
+    clearTimeout(restoreTimer);
+    restoreTimer = setTimeout(() => setLabel('复制微信号'), 2000);
+  });
+}
+
+const header = document.querySelector('.site-header');
+let lastScroll = Math.max(0, scrollY);
+let headerQueued = false;
+header.classList.toggle('is-scrolled', lastScroll > 16);
+addEventListener('scroll', () => {
+  if (headerQueued) return;
+  headerQueued = true;
+  requestAnimationFrame(() => {
+    const position = Math.max(0, scrollY);
+    header.classList.toggle('is-scrolled', position > 16);
+    if (position <= 90 || position < lastScroll) header.classList.remove('is-hidden');
+    else if (position > lastScroll) header.classList.add('is-hidden');
+    lastScroll = position;
+    headerQueued = false;
+  });
+}, { passive: true });
+
+if ('IntersectionObserver' in window) {
+  const links = [...document.querySelectorAll('.case-toc a')];
+  if (links.length) {
+    const chapters = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        for (const link of links) {
+          const active = link.hash === '#' + entry.target.id;
+          link.classList.toggle('active', active);
+          if (active) link.setAttribute('aria-current', 'location');
+          else link.removeAttribute('aria-current');
+        }
+      }
+    }, { rootMargin: '-10% 0px -65% 0px' });
+    document.querySelectorAll('.case-content > section').forEach(section => chapters.observe(section));
+  }
+
+  if (!motion.matches) {
+    const reveal = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        entry.target.classList.remove('reveal-pending');
+        reveal.unobserve(entry.target);
+      }
+    }, { threshold: 0.05 });
+    const selectors = [
+      '.section-heading', '.project-cover', '.project-info', '.about-teaser > *',
+      '.case-section-copy', '.visual-review', '.footer-top'
+    ];
+    document.querySelectorAll(selectors.join(',')).forEach(element => {
+      if (element.closest('[hidden]') || element.getBoundingClientRect().top < innerHeight) return;
+      element.classList.add('reveal-item', 'reveal-pending');
+      reveal.observe(element);
+    });
+  }
+}
