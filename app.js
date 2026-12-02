@@ -170,6 +170,7 @@ zoom.addEventListener('click', () => {
 
 for (const button of document.querySelectorAll('.copy')) {
   const label = button.querySelector('.copy-label');
+  const originalLabel = label.textContent;
   let restoreTimer;
   let transitionTimer;
   function setLabel(value) {
@@ -188,26 +189,46 @@ for (const button of document.querySelectorAll('.copy')) {
       setLabel('请手动复制');
     }
     clearTimeout(restoreTimer);
-    restoreTimer = setTimeout(() => setLabel('复制微信号'), 2000);
+    restoreTimer = setTimeout(() => setLabel(originalLabel), 2000);
   });
 }
 
 const header = document.querySelector('.site-header');
-let lastScroll = Math.max(0, scrollY);
-let headerQueued = false;
-header.classList.toggle('is-scrolled', lastScroll > 16);
-addEventListener('scroll', () => {
-  if (headerQueued) return;
-  headerQueued = true;
-  requestAnimationFrame(() => {
-    const position = Math.max(0, scrollY);
-    header.classList.toggle('is-scrolled', position > 16);
-    if (position <= 90 || position < lastScroll) header.classList.remove('is-hidden');
-    else if (position > lastScroll) header.classList.add('is-hidden');
-    lastScroll = position;
-    headerQueued = false;
-  });
-}, { passive: true });
+const progress = header.querySelector('.reading-progress');
+const projectLinks = [...header.querySelectorAll('.project-nav a[href^="#"]')];
+const projectTargets = projectLinks.map(link => document.getElementById(link.hash.slice(1)));
+let updateQueued = false;
+
+function updateReadingState() {
+  const position = Math.max(0, scrollY);
+  const range = document.documentElement.scrollHeight - innerHeight;
+  header.classList.toggle('is-scrolled', position > 16);
+  progress.value = range > 0 ? Math.min(100, Math.round(position / range * 100)) : 0;
+
+  if (projectTargets.length) {
+    const readingLine = Math.max(header.offsetHeight + 30, innerHeight * .43);
+    let currentProject = -1;
+    projectTargets.forEach((target, index) => {
+      if (target && target.getBoundingClientRect().top <= readingLine) currentProject = index;
+    });
+    projectLinks.forEach((link, index) => {
+      if (index === currentProject) link.setAttribute('aria-current', 'location');
+      else link.removeAttribute('aria-current');
+    });
+  }
+  updateQueued = false;
+}
+
+function scheduleReadingUpdate() {
+  if (updateQueued) return;
+  updateQueued = true;
+  requestAnimationFrame(updateReadingState);
+}
+
+addEventListener('scroll', scheduleReadingUpdate, { passive: true });
+addEventListener('resize', scheduleReadingUpdate);
+addEventListener('load', scheduleReadingUpdate, { once: true });
+updateReadingState();
 
 if ('IntersectionObserver' in window) {
   const links = [...document.querySelectorAll('.case-toc a')];
